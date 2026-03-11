@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Shooting Bird Game</title>
+  <style>
+    body { margin: 0; background: #87ceeb; }
+    canvas { display: block; margin: 0 auto; background: #cceeff; border: 2px solid #333; cursor: pointer; }
+    #score { text-align: center; font-size: 1.5em; margin: 10px; }
+    #backButton { display: block; margin: 10px auto; padding: 10px 20px; background-color: #4CAF50; color: white; border: none; border-radius: 5px; cursor: pointer; }
+    #startPageButtons { text-align: center; margin-top: 20px; }
+    .startPageButton { padding: 10px 20px; font-size: 1em; background-color: #4CAF50; color: white; border: none; border-radius: 5px; cursor: pointer; margin: 5px; }
+  </style>
+</head>
+<body>
+  <div id="score">Score: 0</div>
+  <canvas id="gameCanvas" width="600" height="400"></canvas>
+  <button id="backButton">Back to Start</button>
+  <div id="startPageButtons">
+    <button id="resumeGameButton" class="startPageButton">Resume Game</button>
+    <button id="startNewButton" class="startPageButton">Start New</button>
+  </div>
+  <script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let score = 0;
+let misses = 0;
+let gameOver = false;
+let stage = 1;
+let stageTarget = [5, 10, 18, 28, 40];
+let birdsPerStage = [2, 3, 4, 5, 6];
+let birdSpeedPerStage = [2, 2.5, 3, 3.5, 4];
+let cloudSpeedPerStage = [1, 1.2, 1.5, 1.7, 2];
+
+// Game state
+let gameState = 'start'; // 'start', 'playing', 'gameover'
+
+// Sound effects
+const shootSound = new Audio('https://cdn.pixabay.com/audio/2022/07/26/audio_124bfa2b7e.mp3');
+const hitSound = new Audio('https://cdn.pixabay.com/audio/2022/07/26/audio_124bfa2b7e.mp3');
+
+// Bird properties (multiple birds)
+let birds = [];
+function spawnBird() {
+  birds.push({
+    x: -40,
+    y: 40 + Math.random() * 120,
+    w: 40,
+    h: 30,
+    speed: birdSpeedPerStage[stage-1], //+ Math.random() * 1.5, // Normal speed
+    alive: true,
+    yOffset: Math.random() * 2, // Amplitude of vertical movement
+    yDirection: Math.random() > 0.5 ? 1 : -1 // 1 for up, -1 for down
+  });
+}
+function resetBirds() {
+  birds = [];
+  for (let i = 0; i < birdsPerStage[stage-1]; i++) spawnBird();
+}
+resetBirds();
+
+// Bullet properties (multiple bullets for rapid fire)
+let bullets = [];
+
+// Cannon properties
+const cannon = { x: canvas.width / 2 - 20, y: canvas.height - 40, w: 40, h: 30 };
+
+// Clouds
+let clouds = [];
+function resetClouds() {
+  clouds = [];
+  for (let i = 0; i < 3; i++) {
+    clouds.push({
+      x: Math.random() * canvas.width,
+      y: 20 + Math.random() * 60,
+      speed: cloudSpeedPerStage[stage-1], //+ Math.random(), // Normal speed
+      size: 40 + Math.random() * 40
+    });
+  }
+}
+resetClouds();
+
+function drawCloud(cloud) {
+  ctx.save();
+  ctx.globalAlpha = 0.6;
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.ellipse(cloud.x, cloud.y, cloud.size, cloud.size/2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+function drawBird(bird) {
+  ctx.fillStyle = 'orange';
+  ctx.beginPath();
+  ctx.ellipse(bird.x + bird.w/2, bird.y + bird.h/2, bird.w/2, bird.h/2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Eye
+  ctx.fillStyle = 'black';
+  ctx.beginPath();
+  ctx.arc(bird.x + bird.w - 10, bird.y + 10, 3, 0, Math.PI * 2);
+  ctx.fill();
+  // Beak
+  ctx.fillStyle = 'yellow';
+  ctx.beginPath();
+  ctx.moveTo(bird.x + bird.w, bird.y + bird.h/2);
+  ctx.lineTo(bird.x + bird.w + 10, bird.y + bird.h/2 - 5);
+  ctx.lineTo(bird.x + bird.w + 10, bird.y + bird.h/2 + 5);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawCannon() {
+  ctx.fillStyle = '#444';
+  ctx.fillRect(cannon.x, cannon.y, cannon.w, cannon.h);
+  ctx.fillStyle = '#222';
+  ctx.fillRect(cannon.x + cannon.w/2 - 5, cannon.y - 20, 10, 20);
+}
+
+function drawBullet(bullet) {
+  ctx.fillStyle = 'red';
+  ctx.fillRect(bullet.x, bullet.y, bullet.w, bullet.h);
+}
+
+// Fire rate limiting
+let fireRate = 200; // Minimum time between shots (milliseconds)
+let lastShotTime = 0;
+
+// Button properties
+const startButton = { x: canvas.width/2 - 50, y: canvas.height/2 - 20, w: 100, h: 40, text: "Start Game" };
+const modesButton = { x: canvas.width/2 - 50, y: canvas.height/2 + 30, w: 100, h: 40, text: "Modes" };
+const exitButton = { x: canvas.width/2 - 50, y: canvas.height/2 + 80, w: 100, h: 40, text: "Exit Game" };
+
+function drawButton(button) {
+  ctx.fillStyle = '#4CAF50';
+  ctx.fillRect(button.x, button.y, button.w, button.h);
+  ctx.fillStyle = '#fff';
+  ctx.font = "16px Arial";
+  ctx.textAlign = "center";
+  ctx.fillText(button.text, button.x + button.w/2, button.y + button.h/2 + 5);
+  ctx.textAlign = "start";
+}
+
+function drawStartPage() {
+  ctx.fillStyle = '#87ceeb';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#fff';
+  ctx.font = "36px Arial";
+  ctx.textAlign = "center";
+  ctx.fillText("Shooting Bird Game", canvas.width/2, canvas.height/2 - 80);
+  ctx.textAlign = "start";
+
+  drawButton(startButton);
+  drawButton(modesButton);
+  drawButton(exitButton);
+}
+
+function update() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (gameState === 'start') {
+    drawStartPage();
+  } else if (gameState === 'playing') {
+    // Draw clouds
+    for (let cloud of clouds) {
+      cloud.x += cloud.speed;
+      if (cloud.x - cloud.size > canvas.width) cloud.x = -cloud.size;
+      drawCloud(cloud);
+    }
+
+    // Move and draw birds
+    for (let i = birds.length - 1; i >= 0; i--) {
+      let bird = birds[i];
+      if (bird.alive) {
+        bird.x += bird.speed;
+        bird.y += bird.yOffset * bird.yDirection; // Add vertical movement
+        if (bird.y < 40 || bird.y > 160) {
+          bird.yDirection *= -1; // Reverse direction at top and bottom
+        }
+        if (bird.x > canvas.width) {
+          bird.alive = false;
+          misses++;
+          if (misses >= 5) gameOver = true;
+          setTimeout(spawnBird, 1000);
+        }
+      }
+      drawBird(bird);
+      if (!bird.alive) {
+        birds.splice(i, 1); // Remove dead birds
+      }
+    }
+
+    // Move and draw bullets, and remove inactive ones
+    for (let i = bullets.length - 1; i >= 0; i--) {
+      let bullet = bullets[i];
+      if (bullet.active) {
+        bullet.y -= bullet.speed;
+        drawBullet(bullet);
+        if (bullet.y + bullet.h < 0) {
+          bullet.active = false;
+        }
+        // Collision detection
+        for (let bird of birds) {
+          if (
+            bird.alive &&
+            bullet.x < bird.x + bird.w &&
+            bullet.x + bullet.w > bird.x &&
+            bullet.y < bird.y + bird.h &&
+            bullet.y + bullet.h > bird.y
+          ) {
+            score++;
+            document.getElementById('score').textContent = `Stage: ${stage} | Score: ${score} / ${stageTarget[stage-1]} | Misses: ${misses}`;
+            bullet.active = false;
+            bird.alive = false;
+            setTimeout(spawnBird, 1000);
+            break;
+          }
+        }
+      }
+      if (!bullet.active) {
+        bullets.splice(i, 1); // Remove inactive bullets
+      }
+    }
+
+    if (gameOver) {
+      ctx.save();
+      ctx.globalAlpha = 0.8;
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#fff";
+      ctx.font = "36px Arial";
+      ctx.textAlign = "center";
+      ctx.fillText("Game Over!", canvas.width/2, canvas.height/2 - 20);
+      ctx.font = "24px Arial";
+      ctx.fillText("Score: " + score, canvas.width/2, canvas.height/2 + 20);
+      ctx.fillText("Click to Restart", canvas.width/2, canvas.height/2 + 60);
+      ctx.textAlign = "start";
+      ctx.restore();
+      return;
+    }
+
+    // Stage clear
+    if (score >= stageTarget[stage-1]) {
+      ctx.save();
+      ctx.globalAlpha = 0.8;
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#fff";
+      ctx.font = "32px Arial";
+      ctx.textAlign = "center";
+      ctx.fillText(`Stage ${stage} Cleared!`, canvas.width/2, canvas.height/2 - 20);
+      ctx.font = "24px Arial";
+      ctx.fillText("Click to Continue", canvas.width/2, canvas.height/2 + 20);
+      ctx.textAlign = "start";
+      ctx.restore();
+      gameOver = true;
+      return;
+    }
+
+    // Show target in score
+    document.getElementById('score').textContent = `Stage: ${stage} | Score: ${score} / ${stageTarget[stage-1]} | Misses: ${misses}`;
+  }
+
+  requestAnimationFrame(update);
+}
+
+// Shoot bullet on click (no limit)
+canvas.addEventListener('click', function(e) {
+  if (gameState === 'start') {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    if (x >= startButton.x && x <= startButton.x + startButton.w &&
+        y >= startButton.y && y <= startButton.y + startButton.h) {
+      // Start button clicked
+      startGame();
+    } else if (x >= modesButton.x && x <= modesButton.x + modesButton.w &&
+               y >= modesButton.y && y <= modesButton.y + modesButton.h) {
+      // Modes button clicked (add your modes logic here)
+      alert("Modes not implemented yet!");
+    } else if (x >= exitButton.x && x <= exitButton.x + exitButton.w &&
+               y >= exitButton.y && y <= exitButton.y + exitButton.h) {
+      // Exit button clicked (you can add exit logic here)
+      alert("Exit Game");
+    }
+  } else if (gameState === 'playing') {
+    if (gameOver) {
+      // Restart game logic here
+      startNewGame(); // Call startNewGame to reset the game
+      return;
+    }
+    // Fire rate limiting
+    let now = Date.now();
+    if (now - lastShotTime > fireRate) {
+      // Fire bullet
+      let bullet = { x: cannon.x + cannon.w/2 - 2.5, y: cannon.y - 15, w: 5, h: 15, speed: 7, active: true };
+      bullets.push(bullet);
+      shootSound.currentTime = 0; shootSound.play();
+      lastShotTime = now;
+    }
+  }
+});
+
+// Move cannon with mouse
+canvas.addEventListener('mousemove', function(e) {
+  if (gameState === 'playing') {
+    const rect = canvas.getBoundingClientRect();
+    let mouseX = e.clientX - rect.left;
+    cannon.x = Math.max(0, Math.min(canvas.width - cannon.w, mouseX - cannon.w/2));
+  }
+});
+
+// Local storage keys
+const GAME_STATE_KEY = 'gameState';
+const SCORE_KEY = 'score';
+const MISSES_KEY = 'misses';
+const STAGE_KEY = 'stage';
+const BIRDS_KEY = 'birds';
+const BULLETS_KEY = 'bullets';
+
+// Function to save the game state to local storage
+function saveGameState() {
+  localStorage.setItem(GAME_STATE_KEY, gameState);
+  localStorage.setItem(SCORE_KEY, score);
+  localStorage.setItem(MISSES_KEY, misses);
+  localStorage.setItem(STAGE_KEY, stage);
+  localStorage.setItem(BIRDS_KEY, JSON.stringify(birds));
+  localStorage.setItem(BULLETS_KEY, JSON.stringify(bullets));
+}
+
+// Function to load the game state from local storage
+function loadGameState() {
+  gameState = localStorage.getItem(GAME_STATE_KEY) || 'start';
+  score = parseInt(localStorage.getItem(SCORE_KEY)) || 0;
+  misses = parseInt(localStorage.getItem(MISSES_KEY)) || 0;
+  stage = parseInt(localStorage.getItem(STAGE_KEY)) || 1;
+  birds = JSON.parse(localStorage.getItem(BIRDS_KEY)) || [];
+  bullets = JSON.parse(localStorage.getItem(BULLETS_KEY)) || [];
+
+  // Ensure birds are properly constructed
+  birds.forEach(bird => {
+    bird.__proto__ = {}; // Reset prototype
+  });
+}
+
+// Function to start a new game
+function startNewGame() {
+  localStorage.clear(); // Clear local storage
+  gameState = 'playing';
+  score = 0;
+  misses = 0;
+  stage = 1;
+  birds = [];
+  resetBirds();
+  bullets = [];
+  gameOver = false;
+  document.getElementById('score').textContent = `Stage: ${stage} | Score: 0 / ${stageTarget[stage-1]} | Misses: 0`;
+  update();
+}
+
+// Function to resume the game
+function resumeGame() {
+  loadGameState();
+  gameState = 'playing';
+  document.getElementById('score').textContent = `Stage: ${stage} | Score: ${score} / ${stageTarget[stage-1]} | Misses: ${misses}`;
+  update();
+}
+
+// Function to start the game (called when "Start Game" is clicked)
+function startGame() {
+  if (localStorage.getItem(GAME_STATE_KEY)) {
+    // Ask the player if they want to resume or start new
+    document.getElementById('startPageButtons').style.display = 'block';
+  } else {
+    startNewGame();
+  }
+}
+
+// Event listeners for start page buttons
+document.getElementById('resumeGameButton').addEventListener('click', function() {
+  document.getElementById('startPageButtons').style.display = 'none';
+  resumeGame();
+});
+
+document.getElementById('startNewButton').addEventListener('click', function() {
+  document.getElementById('startPageButtons').style.display = 'none';
+  startNewGame();
+});
+
+// Event listener for back button
+document.getElementById('backButton').addEventListener('click', function() {
+  saveGameState();
+  gameState = 'start';
+  document.getElementById('startPageButtons').style.display = 'none';
+  update();
+});
+
+// Initially hide the resume/start new buttons
+document.getElementById('startPageButtons').style.display = 'none';
+
+// Load game state on page load
+loadGameState();
+
+// Start the game loop
+update();
+  </script>
+</body>
+</html>
